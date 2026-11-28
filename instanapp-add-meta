@@ -1,0 +1,90 @@
+#!/bin/bash
+# instanapp-add-meta - Helper para añadir metadatos de actualización tras instalar con instanapp
+# Uso: ./instanapp-add-meta <nombre_app> <estrategia> [version] [url] [repo]
+# No modifica instanapp original
+
+set -euo pipefail
+
+REGISTRY="$HOME/.local/share/instanapp/instanapp_registry.json"
+DIR=$(dirname "$REGISTRY")
+
+mkdir -p "$DIR"
+[[ -f "$REGISTRY" ]] || echo '{"apps":{}}' > "$REGISTRY"
+
+NAME="${1:-}"
+STRATEGY="${2:-}"
+VERSION="${3:-unknown}"
+URL="${4:-}"
+REPO="${5:-}"
+
+if [[ -z "$NAME" || -z "$STRATEGY" ]]; then
+  cat <<EOF
+Uso: $0 <nombre_app> <estrategia> [version] [url] [repo]
+
+Estrategias soportadas:
+  github_releases  - Apps en GitHub Releases (necesita repo: owner/name)
+  custom_url       - URL directa de descarga (necesita url)
+  appimage         - AppImage con AppImageUpdate
+  none             - Sin actualización automática
+
+Ejemplos:
+  $0 Postman github_releases 10.24.0 "" postmanlabs/postman-app-support
+  $0 MiApp custom_url 1.0.0 "https://misitio.com/miapp-latest.tar.gz"
+  $0 Obsidian appimage 1.5.12
+EOF
+  exit 1
+fi
+
+# Validar estrategia
+case "$STRATEGY" in
+  github_releases|custom_url|appimage|none) ;;
+  *) echo "Estrategia inválida: $STRATEGY"; exit 1 ;;
+esac
+
+# Si es github_releases, repo es obligatorio
+if [[ "$STRATEGY" == "github_releases" && -z "$REPO" ]]; then
+  echo "Para github_releases se requiere repo (owner/name)"
+  exit 1
+fi
+
+# Si es custom_url, url es obligatoria
+if [[ "$STRATEGY" == "custom_url" && -z "$URL" ]]; then
+  echo "Para custom_url se requiere url"
+  exit 1
+fi
+
+# Leer entrada existente si hay
+EXISTING=$(jq -r ".apps[\"$NAME\"] // empty" "$REGISTRY")
+INSTALL_PATH=""
+if [[ -n "$EXISTING" ]]; then
+  INSTALL_PATH=$(echo "$EXISTING" | jq -r '.install_path // empty')
+fi
+
+# Si no hay install_path, intentar deducir
+if [[ -z "$INSTALL_PATH" ]]; then
+  INSTALL_PATH="/opt/$NAME"
+  [[ -d "$INSTALL_PATH" ]] || INSTALL_PATH=""
+fi
+
+# Construir patch JSON
+PATCH=$(jq -n \
+  --arg s "$STRATEGY" \
+  --arg v "$VERSION" \
+  --arg u "$URL" \
+  --arg r "$REPO" \
+  --arg p "$INSTALL_PATH" \
+  '{update_strategy: $s, version: $v, source_url: $u, repo: $r, install_path: $p}')
+
+# Actualizar registro
+TMP=$(mktemp)
+jq --arg name "$NAME" --argjson patch "$PATCH" \
+  '.apps[$name] = ($patch // .apps[$name] // {} | . + {name: $name, updated_at: (now | todate)})' \
+  "$REGISTRY" > "$TMP"
+mv "$TMP" "$REGISTRY"
+
+echo "✓ Metadatos guardados para: $NAME"
+echo "  Estrategia: $STRATEGY"
+echo "  Versión: $VERSION"
+[[ -n "$URL" ]] && echo "  URL: $URL"
+[[ -n "$REPO" ]] && echo "  Repo: $REPO"
+[[ -n "$INSTALL_PATH" ]] && echo "  Ruta: $INSTALL_PATH"
