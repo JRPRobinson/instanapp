@@ -9,12 +9,13 @@ readonly LIST_FILE="$DIR_INSTANAPP_INF/$NAME_ARCHIVE"
 
 usage() {
   cat <<EOF
-Uso: $0 [-i archive] [-l] [-p appname] [-h]
+Uso: $0 [-i archive] [-l] [-p appname] [-v sha256] [-h]
 
 Opciones:
   -i  Instala la aplicación en /opt y crea el .desktop
   -l  Lista las apps instaladas con instanapp
   -p  Purga la aplicacion instalada
+  -v  Verifica la integridad del software
   -h  Ayuda
 EOF
 }
@@ -203,6 +204,26 @@ create_list_files() {
   echo "$name" >> "$LIST_FILE"
 }
 
+verify_integrity() {
+  local archive="$1" archive_convert hashcript
+  
+  [[ -f $archive ]] || archive = "$DOWNLOAD_PATH/$archive"
+  [[ -f $archive ]] || { echo "Archivo no encontrado: $1" >&2; return 1; }
+
+  archive_convert=$(sha256sum "$archive" | awk '{print $1}')
+  
+  read -rp "Hash Criptografico: " hashcript
+  
+
+  if [[ "${hashcript,,}" == "$archive_convert" ]]; then
+    echo "La integridad del software es legitima\n
+    Continuamos con la instalación de la app ..."
+    install_app "$archive"
+  else
+    echo "El software no es confiable"
+  fi
+}
+
 install_app() {
   local archive="$1" app_dir name
 
@@ -251,11 +272,12 @@ delete_app() {
 
 [[ $# -eq 0 ]] && { usage; exit 1; }
 
-while getopts "i:lp:h" option; do
+while getopts "i:lp:hv:" option; do
   case $option in
     i) install_app "$OPTARG" ;;
     l) list_apps ;;
     p) delete_app "$OPTARG" ;;
+    v) verify_integrity "$OPTARG" ;;
     h) usage; exit 0 ;;
     \?) usage; exit 1 ;;
   esac
